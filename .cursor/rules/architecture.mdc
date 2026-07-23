@@ -1,0 +1,50 @@
+---
+description: Architecture Rules
+alwaysApply: true
+---
+
+FlowCommerce is a production-grade multi-tenant SaaS.
+
+Every business is a Tenant.
+
+Every User belongs to a Tenant.
+
+Never expose data between tenants.
+
+Authentication
+
+JWT
+
+Authorization
+
+RBAC
+
+Future roadmap
+
+Redis
+
+RabbitMQ
+
+Docker
+
+CI/CD
+
+AWS
+
+Kubernetes
+
+Microservices
+
+Whenever implementing a feature
+
+Think about
+
+Performance
+
+Security
+
+Scalability
+
+Maintainability
+
+Explain architectural decisions before writing code.
