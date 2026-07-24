@@ -1,0 +1,424 @@
+# FlowCommerce local / staging stack (Phase 1)
+# Usage (from repo root):
+#   docker compose -f infrastructure/docker/docker-compose.yml --env-file .env.example up --build
+# Or: docker compose up --build  (root compose includes this file)
+
+name: flow-commerce
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-flow}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-flow}
+      POSTGRES_DB: ${POSTGRES_DB:-flowcommerce}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./postgres/init-databases.sql:/docker-entrypoint-initdb.d/01-init-databases.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-flow} -d ${POSTGRES_DB:-flowcommerce}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    # Wired to the API in Phase 4
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-flow}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-flow}
+    ports:
+      - "${RABBITMQ_PORT:-5672}:5672"
+      - "${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    # Wired to the API in Phase 5
+
+  notification-service:
+    build:
+      context: ../..
+      dockerfile: apps/notification-service/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      PORT: "3002"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-flow}:${POSTGRES_PASSWORD:-flow}@postgres:5432/flowcommerce_notifications?schema=public
+      # Always use Docker DNS hostnames inside the compose network.
+      # Do not substitute host .env values like localhost — those are for local (non-Docker) runs.
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-flow}:${RABBITMQ_PASSWORD:-flow}@rabbitmq:5672
+      INTERNAL_API_KEY: ${NOTIFICATION_INTERNAL_API_KEY:-local-notification-internal-key}
+    ports:
+      - "${NOTIFICATION_PORT:-3002}:3002"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3002/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      start_period: 45s
+      retries: 5
+
+  dashboard-service:
+    build:
+      context: ../..
+      dockerfile: apps/dashboard-service/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      PORT: "3003"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-flow}:${POSTGRES_PASSWORD:-flow}@postgres:5432/flowcommerce_dashboard?schema=public
+      JWT_SECRET: ${JWT_SECRET:-local-docker-dev-secret-not-for-production-use}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-30m}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-flow}:${RABBITMQ_PASSWORD:-flow}@rabbitmq:5672
+      REDIS_URL: redis://redis:6379
+    ports:
+      - "${DASHBOARD_PORT:-3003}:3003"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3003/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      start_period: 45s
+      retries: 5
+
+  attendance-service:
+    build:
+      context: ../..
+      dockerfile: apps/attendance-service/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      PORT: "3004"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-flow}:${POSTGRES_PASSWORD:-flow}@postgres:5432/flowcommerce_attendance?schema=public
+      JWT_SECRET: ${JWT_SECRET:-local-docker-dev-secret-not-for-production-use}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-30m}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-flow}:${RABBITMQ_PASSWORD:-flow}@rabbitmq:5672
+      MONOLITH_API_URL: http://api:3000
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-local-internal-api-key}
+    ports:
+      - "${ATTENDANCE_PORT:-3004}:3004"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3004/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      start_period: 45s
+      retries: 5
+
+  payment-service:
+    build:
+      context: ../..
+      dockerfile: apps/payment-service/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      PORT: "3005"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-flow}:${POSTGRES_PASSWORD:-flow}@postgres:5432/flowcommerce_payments?schema=public
+      JWT_SECRET: ${JWT_SECRET:-local-docker-dev-secret-not-for-production-use}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-30m}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-flow}:${RABBITMQ_PASSWORD:-flow}@rabbitmq:5672
+      MONOLITH_API_URL: http://api:3000
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-local-internal-api-key}
+    ports:
+      - "${PAYMENT_PORT:-3005}:3005"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3005/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      start_period: 45s
+      retries: 5
+
+  subscription-service:
+    build:
+      context: ../..
+      dockerfile: apps/subscription-service/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      PORT: "3006"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-flow}:${POSTGRES_PASSWORD:-flow}@postgres:5432/flowcommerce_subscriptions?schema=public
+      JWT_SECRET: ${JWT_SECRET:-local-docker-dev-secret-not-for-production-use}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-30m}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-flow}:${RABBITMQ_PASSWORD:-flow}@rabbitmq:5672
+      MONOLITH_API_URL: http://api:3000
+      CUSTOMER_SERVICE_URL: http://customer-service:3007
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-local-internal-api-key}
+    ports:
+      - "${SUBSCRIPTION_PORT:-3006}:3006"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3006/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      start_period: 45s
+      retries: 5
+
+  customer-service:
+    build:
+      context: ../..
+      dockerfile: apps/customer-service/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      PORT: "3007"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-flow}:${POSTGRES_PASSWORD:-flow}@postgres:5432/flowcommerce_customers?schema=public
+      JWT_SECRET: ${JWT_SECRET:-local-docker-dev-secret-not-for-production-use}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-30m}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-flow}:${RABBITMQ_PASSWORD:-flow}@rabbitmq:5672
+      SUBSCRIPTION_SERVICE_URL: http://subscription-service:3006
+      MONOLITH_API_URL: http://api:3000
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-local-internal-api-key}
+    ports:
+      - "${CUSTOMER_PORT:-3007}:3007"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3007/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      start_period: 45s
+      retries: 5
+
+  auth-service:
+    build:
+      context: ../..
+      dockerfile: apps/auth-service/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      PORT: "3008"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-flow}:${POSTGRES_PASSWORD:-flow}@postgres:5432/flowcommerce_auth?schema=public
+      JWT_SECRET: ${JWT_SECRET:-local-docker-dev-secret-not-for-production-use}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-30m}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-flow}:${RABBITMQ_PASSWORD:-flow}@rabbitmq:5672
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-local-internal-api-key}
+    ports:
+      - "${AUTH_PORT:-3008}:3008"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3008/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      start_period: 45s
+      retries: 5
+
+  api-gateway:
+    build:
+      context: ../..
+      dockerfile: apps/api-gateway/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+      auth-service:
+        condition: service_healthy
+      customer-service:
+        condition: service_healthy
+      subscription-service:
+        condition: service_healthy
+      payment-service:
+        condition: service_healthy
+      attendance-service:
+        condition: service_healthy
+      dashboard-service:
+        condition: service_healthy
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      PORT: "3080"
+      JWT_SECRET: ${JWT_SECRET:-local-docker-dev-secret-not-for-production-use}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-30m}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3001,http://localhost:3008}
+      MONOLITH_API_URL: http://api:3000
+      AUTH_SERVICE_URL: http://auth-service:3008
+      CUSTOMER_SERVICE_URL: http://customer-service:3007
+      SUBSCRIPTION_SERVICE_URL: http://subscription-service:3006
+      PAYMENT_SERVICE_URL: http://payment-service:3005
+      ATTENDANCE_SERVICE_URL: http://attendance-service:3004
+      DASHBOARD_SERVICE_URL: http://dashboard-service:3003
+      RATE_LIMIT_TTL_MS: "60000"
+      RATE_LIMIT_LIMIT: "120"
+      AUTH_RATE_LIMIT_LIMIT: "20"
+    ports:
+      - "${GATEWAY_PORT:-3080}:3080"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3080/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      start_period: 45s
+      retries: 5
+
+  api:
+    build:
+      context: ../../apps/api
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      dashboard-service:
+        condition: service_healthy
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      PORT: "3000"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-flow}:${POSTGRES_PASSWORD:-flow}@postgres:5432/${POSTGRES_DB:-flowcommerce}?schema=public
+      JWT_SECRET: ${JWT_SECRET:-local-docker-dev-secret-not-for-production-use}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-30m}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3001,http://localhost:3008}
+      REDIS_URL: redis://redis:6379
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-flow}:${RABBITMQ_PASSWORD:-flow}@rabbitmq:5672
+      DASHBOARD_SERVICE_URL: http://dashboard-service:3003
+      ATTENDANCE_SERVICE_URL: http://attendance-service:3004
+      PAYMENT_SERVICE_URL: http://payment-service:3005
+      SUBSCRIPTION_SERVICE_URL: http://subscription-service:3006
+      CUSTOMER_SERVICE_URL: http://customer-service:3007
+      AUTH_SERVICE_URL: http://auth-service:3008
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-local-internal-api-key}
+    ports:
+      - "${API_PORT:-3000}:3000"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      start_period: 45s
+      retries: 5
+
+  web:
+    build:
+      context: ../../apps/web
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:3080/api/v1}
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+      api-gateway:
+        condition: service_started
+    environment:
+      PORT: "3001"
+      HOSTNAME: 0.0.0.0
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:3080/api/v1}
+    ports:
+      - "${WEB_PORT:-3001}:3001"
+
+volumes:
+  postgres_data:
+  redis_data:
+  rabbitmq_data:
+
+networks:
+  default:
+    name: flow-commerce-net

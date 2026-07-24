@@ -8,9 +8,120 @@ datasource db {
 }
 
 enum UserRole {
-  CUSTOMER
-  ADMIN
   SUPER_ADMIN
+  OWNER
+  ADMIN
+  STAFF
+  CUSTOMER
+}
+
+enum CustomerStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum Gender {
+  MALE
+  FEMALE
+  OTHER
+  PREFER_NOT_TO_SAY
+}
+
+enum SubscriptionStatus {
+  PENDING
+  ACTIVE
+  FROZEN
+  EXPIRED
+  CANCELLED
+}
+
+enum SubscriptionLifecycleEventType {
+  CREATED
+  UPDATED
+  ACTIVATED
+  FROZEN
+  UNFROZEN
+  CANCELLED
+  RENEWED
+  UPGRADED
+  DOWNGRADED
+  EXPIRED
+}
+
+enum DurationUnit {
+  DAY
+  WEEK
+  MONTH
+  YEAR
+}
+
+enum MembershipPlanStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+  REFUNDED
+  VOIDED
+}
+
+enum PaymentMethod {
+  CASH
+  CARD
+  UPI
+  BANK_TRANSFER
+  OTHER
+}
+
+enum PaymentPurpose {
+  PURCHASE
+  RENEWAL
+  MANUAL
+  REFUND
+}
+
+enum InvoiceStatus {
+  DRAFT
+  PAID
+  CANCELLED
+  REFUNDED
+}
+
+enum FinancialEventType {
+  PAYMENT_CREATED
+  PAYMENT_SUCCEEDED
+  PAYMENT_FAILED
+  PAYMENT_REFUNDED
+  PAYMENT_VOIDED
+  INVOICE_GENERATED
+}
+
+enum AccessStatus {
+  ALLOWED
+  DENIED
+}
+
+enum AccessDenialReason {
+  NO_ACTIVE_SUBSCRIPTION
+  SUBSCRIPTION_EXPIRED
+  SUBSCRIPTION_FROZEN
+  SUBSCRIPTION_CANCELLED
+  CUSTOMER_INACTIVE
+  PLAN_INACTIVE
+  ALREADY_CHECKED_IN
+  VISIT_LIMIT_REACHED
+  PLAN_CAPACITY_REACHED
+  NOT_CHECKED_IN
+  ALREADY_CHECKED_OUT
+}
+
+enum AttendanceEventType {
+  CUSTOMER_CHECKED_IN
+  CUSTOMER_CHECKED_OUT
+  ACCESS_DENIED
 }
 
 model Tenant {
@@ -21,12 +132,28 @@ model Tenant {
   address   String?
   timezone  String   @default("Asia/Kolkata")
   currency  String   @default("INR")
+  logo      String?
   isActive  Boolean  @default(true)
 
-  users     User[]
+  users            User[]
+  customers        Customer[]
+  membershipPlans  MembershipPlan[]
+  subscriptions    Subscription[]
+  payments         Payment[]
+  invoices         Invoice[]
+  financialEvents  FinancialEvent[]
+  invoiceSequences InvoiceSequence[]
+  attendances      Attendance[]
+  attendanceEvents AttendanceEvent[]
+
+  createdBy String?  @db.Uuid
+  updatedBy String?  @db.Uuid
+  deletedAt DateTime?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  @@index([deletedAt])
 }
 
 model User {
@@ -38,11 +165,17 @@ model User {
   email        String   @unique
   passwordHash String
 
-  role         UserRole @default(CUSTOMER)
+  role         UserRole @default(STAFF)
   isActive     Boolean  @default(true)
 
   emailVerified   Boolean   @default(false)
   lastLoginAt     DateTime?
+
+  tokenVersion Int @default(0)
+
+  createdBy String?  @db.Uuid
+  updatedBy String?  @db.Uuid
+  deletedAt DateTime?
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
@@ -50,4 +183,368 @@ model User {
   updatedAt DateTime @updatedAt
 
   @@index([tenantId])
+  @@index([role])
+  @@index([deletedAt])
+  @@index([tenantId, deletedAt])
+  @@index([tenantId, isActive])
 }
+
+model Customer {
+  id        String @id @default(uuid()) @db.Uuid
+  tenantId  String @db.Uuid
+
+  firstName String
+  lastName  String
+  email     String
+  phone     String?
+
+  dateOfBirth DateTime? @db.Date
+  gender      Gender?
+  address     String?
+
+  emergencyContactName  String?
+  emergencyContactPhone String?
+  medicalNotes          String?
+  notes                 String?
+  profilePhotoUrl       String?
+
+  status   CustomerStatus @default(ACTIVE)
+  joinedAt DateTime       @default(now())
+
+  createdBy String?  @db.Uuid
+  updatedBy String?  @db.Uuid
+  deletedAt DateTime?
+
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  subscriptions Subscription[]
+  payments      Payment[]
+  invoices      Invoice[]
+  attendances   Attendance[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([tenantId, email])
+  @@index([tenantId])
+  @@index([phone])
+  @@index([status])
+  @@index([deletedAt])
+  @@index([tenantId, deletedAt])
+  @@index([tenantId, status])
+  @@index([tenantId, phone])
+  @@index([tenantId, createdAt])
+}
+
+model MembershipPlan {
+  id          String  @id @default(uuid()) @db.Uuid
+  tenantId    String  @db.Uuid
+  name        String
+  description String?
+
+  duration     Int
+  durationUnit DurationUnit @default(MONTH)
+
+  price      Decimal @db.Decimal(12, 2)
+  joiningFee Decimal @default(0) @db.Decimal(12, 2)
+  currency   String  @default("INR")
+
+  status MembershipPlanStatus @default(ACTIVE)
+
+  maxVisitsPerDay   Int?
+  maxActiveMembers  Int?
+  freezeAllowed     Boolean @default(false)
+  freezeDaysPerYear Int     @default(0)
+  cancellationNoticeDays Int @default(0)
+  taxPercentage     Decimal @default(0) @db.Decimal(5, 2)
+  displayOrder      Int     @default(0)
+
+  createdBy String?  @db.Uuid
+  updatedBy String?  @db.Uuid
+  deletedAt DateTime?
+
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  subscriptions Subscription[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([tenantId, name])
+  @@index([tenantId])
+  @@index([tenantId, status])
+  @@index([durationUnit])
+  @@index([deletedAt])
+  @@index([tenantId, deletedAt])
+  @@index([displayOrder])
+  @@index([tenantId, displayOrder])
+  @@index([tenantId, price])
+}
+
+model Subscription {
+  id               String             @id @default(uuid()) @db.Uuid
+  tenantId         String             @db.Uuid
+  customerId       String             @db.Uuid
+  membershipPlanId String             @db.Uuid
+
+  status SubscriptionStatus @default(ACTIVE)
+
+  startDate       DateTime  @db.Date
+  endDate         DateTime  @db.Date
+  nextBillingDate DateTime? @db.Date
+
+  /// Snapshot of plan.price at purchase / last plan change (immutable history via events).
+  planPrice     Decimal @db.Decimal(12, 2)
+  joiningFee    Decimal @default(0) @db.Decimal(12, 2)
+  taxPercentage Decimal @default(0) @db.Decimal(5, 2)
+  amountPaid    Decimal @db.Decimal(12, 2)
+  currency      String  @default("INR")
+
+  autoRenew Boolean @default(false)
+
+  freezeStartDate     DateTime? @db.Date
+  freezeEndDate       DateTime? @db.Date
+  freezeDaysUsedYear  Int       @default(0)
+  freezeUsageYear     Int?
+
+  cancelledAt         DateTime?
+  cancellationReason  String?
+
+  createdBy String?  @db.Uuid
+  updatedBy String?  @db.Uuid
+  deletedAt DateTime?
+
+  tenant         Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  customer       Customer       @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  membershipPlan MembershipPlan @relation(fields: [membershipPlanId], references: [id], onDelete: Restrict)
+  lifecycleEvents SubscriptionLifecycleEvent[]
+  payments        Payment[]
+  invoices        Invoice[]
+  attendances     Attendance[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([tenantId])
+  @@index([customerId])
+  @@index([membershipPlanId])
+  @@index([status])
+  @@index([endDate])
+  @@index([deletedAt])
+  @@index([tenantId, deletedAt])
+  @@index([tenantId, status])
+  @@index([tenantId, customerId, status])
+  @@index([tenantId, membershipPlanId, status])
+  @@index([tenantId, startDate, endDate])
+  @@index([tenantId, status, endDate])
+}
+
+/// Append-only audit trail for subscription lifecycle actions (renewals, freezes, plan changes).
+model SubscriptionLifecycleEvent {
+  id             String                         @id @default(uuid()) @db.Uuid
+  tenantId       String                         @db.Uuid
+  subscriptionId String                         @db.Uuid
+  eventType      SubscriptionLifecycleEventType
+
+  fromStatus SubscriptionStatus?
+  toStatus   SubscriptionStatus?
+
+  fromPlanId String? @db.Uuid
+  toPlanId   String? @db.Uuid
+
+  metadata Json?
+
+  createdBy String?  @db.Uuid
+  createdAt DateTime @default(now())
+
+  subscription Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([subscriptionId])
+  @@index([eventType])
+  @@index([createdAt])
+  @@index([tenantId, subscriptionId])
+}
+
+/// Desk / gateway payment against a subscription. Amounts are snapshotted; never rewrite history.
+model Payment {
+  id             String @id @default(uuid()) @db.Uuid
+  tenantId       String @db.Uuid
+  subscriptionId String @db.Uuid
+  customerId     String @db.Uuid
+
+  /// Compensating refund rows point at the original payment.
+  parentPaymentId String? @db.Uuid
+
+  amount      Decimal @db.Decimal(12, 2)
+  taxAmount   Decimal @db.Decimal(12, 2)
+  totalAmount Decimal @db.Decimal(12, 2)
+  currency    String  @default("INR")
+
+  paymentMethod        PaymentMethod
+  purpose              PaymentPurpose @default(PURCHASE)
+  transactionReference String?
+  paymentGateway       String?
+  gatewayReference     String?
+  status               PaymentStatus  @default(PENDING)
+
+  discountAmount Decimal @default(0) @db.Decimal(12, 2)
+  discountReason String?
+
+  paidAt DateTime?
+  notes  String?
+
+  createdBy String? @db.Uuid
+  updatedBy String? @db.Uuid
+
+  tenant          Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  subscription    Subscription     @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
+  customer        Customer         @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  invoice         Invoice?
+  parentPayment   Payment?         @relation("PaymentRefunds", fields: [parentPaymentId], references: [id], onDelete: Restrict)
+  refunds         Payment[]        @relation("PaymentRefunds")
+  financialEvents FinancialEvent[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([tenantId, transactionReference])
+  @@index([tenantId])
+  @@index([customerId])
+  @@index([subscriptionId])
+  @@index([status])
+  @@index([paidAt])
+  @@index([paymentMethod])
+  @@index([tenantId, status])
+  @@index([tenantId, customerId])
+  @@index([tenantId, paidAt])
+  @@index([tenantId, status, paidAt])
+  @@index([parentPaymentId])
+}
+
+model Invoice {
+  id             String @id @default(uuid()) @db.Uuid
+  tenantId       String @db.Uuid
+  subscriptionId String @db.Uuid
+  customerId     String @db.Uuid
+  paymentId      String @unique @db.Uuid
+
+  invoiceNumber String
+  issueDate     DateTime @db.Date
+  dueDate       DateTime @db.Date
+
+  subtotal    Decimal       @db.Decimal(12, 2)
+  taxAmount   Decimal       @db.Decimal(12, 2)
+  totalAmount Decimal       @db.Decimal(12, 2)
+  currency    String        @default("INR")
+  status      InvoiceStatus @default(PAID)
+
+  createdBy String? @db.Uuid
+  updatedBy String? @db.Uuid
+
+  tenant          Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  subscription    Subscription     @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
+  customer        Customer         @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  payment         Payment          @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  financialEvents FinancialEvent[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([tenantId, invoiceNumber])
+  @@index([tenantId])
+  @@index([customerId])
+  @@index([subscriptionId])
+  @@index([status])
+  @@index([issueDate])
+  @@index([tenantId, status])
+  @@index([tenantId, issueDate])
+}
+
+/// Per-tenant sequential counter for invoice numbers.
+model InvoiceSequence {
+  tenantId  String @id @db.Uuid
+  lastValue Int    @default(0)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+}
+
+/// Append-only financial audit trail.
+model FinancialEvent {
+  id         String             @id @default(uuid()) @db.Uuid
+  tenantId   String             @db.Uuid
+  paymentId  String?            @db.Uuid
+  invoiceId  String?            @db.Uuid
+  eventType  FinancialEventType
+  metadata   Json?
+  createdBy  String?            @db.Uuid
+  createdAt  DateTime           @default(now())
+
+  tenant  Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  payment Payment? @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+  invoice Invoice? @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId])
+  @@index([paymentId])
+  @@index([invoiceId])
+  @@index([eventType])
+  @@index([createdAt])
+  @@index([tenantId, paymentId])
+}
+
+/// Gym visit / access attempt. DENIED rows are audit-only (no open visit).
+model Attendance {
+  id             String  @id @default(uuid()) @db.Uuid
+  tenantId       String  @db.Uuid
+  customerId     String  @db.Uuid
+  subscriptionId String? @db.Uuid
+
+  checkInTime  DateTime
+  checkOutTime DateTime?
+
+  accessStatus  AccessStatus
+  denialReason  AccessDenialReason?
+
+  attendedBy String? @db.Uuid
+  notes      String?
+
+  createdBy String? @db.Uuid
+  updatedBy String? @db.Uuid
+
+  tenant       Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  customer     Customer           @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  subscription Subscription?      @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  events       AttendanceEvent[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([tenantId])
+  @@index([customerId])
+  @@index([subscriptionId])
+  @@index([accessStatus])
+  @@index([checkInTime])
+  @@index([tenantId, customerId])
+  @@index([tenantId, checkInTime])
+  @@index([tenantId, accessStatus])
+  @@index([tenantId, accessStatus, checkInTime])
+  @@index([tenantId, customerId, checkOutTime])
+}
+
+model AttendanceEvent {
+  id           String              @id @default(uuid()) @db.Uuid
+  tenantId     String              @db.Uuid
+  attendanceId String              @db.Uuid
+  eventType    AttendanceEventType
+  metadata     Json?
+  createdBy    String?             @db.Uuid
+  createdAt    DateTime            @default(now())
+
+  tenant     Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  attendance Attendance @relation(fields: [attendanceId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([attendanceId])
+  @@index([eventType])
+  @@index([createdAt])
+  @@index([tenantId, attendanceId])
+}
+

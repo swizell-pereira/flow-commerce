@@ -8,7 +8,9 @@ import { PrismaModule } from '../../database/prisma.module';
 import { UsersModule } from '../users/users.module';
 
 import { AuthController } from './auth.controller';
+import { AuthRemoteClient } from './auth-remote.client';
 import { AuthService } from './auth.service';
+import { JwtStrategy } from './strategies/jwt.strategy';
 
 @Module({
   imports: [
@@ -29,7 +31,7 @@ import { AuthService } from './auth.service';
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService],
-  exports: [AuthService, JwtModule],
+  providers: [AuthService, JwtStrategy, AuthRemoteClient],
+  exports: [AuthService, JwtModule, AuthRemoteClient],
 })
 export class AuthModule {}

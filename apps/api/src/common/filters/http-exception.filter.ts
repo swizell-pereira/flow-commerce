@@ -8,6 +8,10 @@ import {
 } from '@nestjs/common';
 import { Request, Response } from 'express';
 import { ErrorCode } from '../constants/error-codes';
+import {
+  getCorrelationId,
+  getRequestId,
+} from '../context/request-context';
 import { ApiErrorResponse } from '../interfaces/api-response.interface';
 
 @Catch()
@@ -18,6 +22,9 @@ export class HttpExceptionFilter implements ExceptionFilter {
     const ctx = host.switchToHttp();
     const response = ctx.getResponse<Response>();
     const request = ctx.getRequest<Request>();
+    const requestId = getRequestId() ?? response.getHeader('x-request-id');
+    const correlationId =
+      getCorrelationId() ?? response.getHeader('x-correlation-id');
 
     const { status, message, errorCode, meta } =
       this.normalizeException(exception);
@@ -31,12 +38,27 @@ export class HttpExceptionFilter implements ExceptionFilter {
         path: request.url,
         method: request.method,
         timestamp: new Date().toISOString(),
+        requestId,
+        correlationId,
       },
     };
 
-    this.logger.warn(
-      `${request.method} ${request.url} -> ${status} [${errorCode ?? 'UNKNOWN'}] ${message}`,
-    );
+    const logPayload = {
+      msg: 'http_exception',
+      method: request.method,
+      path: request.url,
+      status,
+      errorCode: errorCode ?? 'UNKNOWN',
+      message,
+      requestId,
+      correlationId,
+    };
+
+    if (status >= 500) {
+      this.logger.error(JSON.stringify(logPayload));
+    } else {
+      this.logger.warn(JSON.stringify(logPayload));
+    }
 
     response.status(status).json(body);
   }
@@ -70,13 +92,25 @@ export class HttpExceptionFilter implements ExceptionFilter {
       if (payload.message && Array.isArray(payload.message)) {
         meta.validationErrors = payload.message;
       }
+      if (typeof payload.denialReason === 'string') {
+        meta.denialReason = payload.denialReason;
+      }
+      if (payload.data !== undefined) {
+        meta.attendance = payload.data;
+      }
 
       return { status, message, errorCode, meta };
     }
 
     this.logger.error(
-      'Unhandled exception',
-      exception instanceof Error ? exception.stack : String(exception),
+      JSON.stringify({
+        msg: 'unhandled_exception',
+        requestId: getRequestId(),
+        error:
+          exception instanceof Error
+            ? { name: exception.name, message: exception.message, stack: exception.stack }
+            : String(exception),
+      }),
     );
 
     return {

@@ -1,11 +1,12 @@
 import { Module } from '@nestjs/common';
-import { UsersService } from './users.service';
+import { PrismaModule } from '../../database/prisma.module';
+import { AuthRemoteClient } from '../auth/auth-remote.client';
 import { UsersController } from './users.controller';
-import { PrismaModule } from 'src/database/prisma.module';
+import { UsersService } from './users.service';
 
 @Module({
   imports: [PrismaModule],
-  providers: [UsersService],
+  providers: [UsersService, AuthRemoteClient],
   controllers: [UsersController],
   exports: [UsersService],
 })

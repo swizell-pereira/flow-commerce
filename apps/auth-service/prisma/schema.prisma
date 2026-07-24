@@ -1,0 +1,71 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  OWNER
+  ADMIN
+  STAFF
+  MEMBER
+}
+
+model Tenant {
+  id       String  @id @default(uuid()) @db.Uuid
+  name     String
+  email    String  @unique
+  phone    String?
+  address  String?
+  timezone String  @default("Asia/Kolkata")
+  currency String  @default("INR")
+  logo     String?
+  isActive Boolean @default(true)
+
+  users User[]
+
+  createdBy String?   @db.Uuid
+  updatedBy String?   @db.Uuid
+  deletedAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([deletedAt])
+}
+
+model User {
+  id       String @id @default(uuid()) @db.Uuid
+  tenantId String @db.Uuid
+
+  firstName    String
+  lastName     String
+  email        String   @unique
+  passwordHash String
+
+  role     UserRole @default(STAFF)
+  isActive Boolean  @default(true)
+
+  emailVerified Boolean   @default(false)
+  lastLoginAt   DateTime?
+
+  tokenVersion Int @default(0)
+
+  createdBy String?   @db.Uuid
+  updatedBy String?   @db.Uuid
+  deletedAt DateTime?
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([tenantId])
+  @@index([role])
+  @@index([deletedAt])
+  @@index([tenantId, deletedAt])
+  @@index([tenantId, isActive])
+}

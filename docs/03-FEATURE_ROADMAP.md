@@ -190,6 +190,9 @@ DELETE /customers/:id
 - Filtering
 - Search
 - Soft Delete
+- Focused domain services (validation / search / access policy)
+
+Status: Implemented
 
 ---
 
@@ -199,133 +202,154 @@ DELETE /customers/:id
 
 ### Features
 
-- Create Plan
-- Edit Plan
-- Duration
-- Pricing
-- Status
+- Create / update / archive plans
+- Duration units (DAY, WEEK, MONTH, YEAR)
+- Pricing (price, joining fee, tax)
+- Freeze / cancellation policy fields
+- Search, filter, pagination
 
 ### Database
 
-MembershipPlan
+MembershipPlan (complete)
 
 ### APIs
 
-CRUD Membership Plans
+CRUD `/api/v1/membership-plans`
 
 ### Learning
 
 - Domain Modeling
 - Validation
 - Business Rules
+- Focused domain services
+
+Status: Implemented
 
 ---
 
 # Sprint 5
 
-## Subscriptions
+## Subscriptions (lifecycle)
 
 ### Features
 
-- Purchase Membership
-- Renew Membership
-- Cancel Membership
-- Expiry Tracking
+- Purchase membership
+- Renew
+- Freeze / unfreeze
+- Cancel
+- Upgrade / downgrade
+- Pricing snapshots + lifecycle event history
+- Expiry status support (job in a later sprint)
 
 ### Database
 
-Subscription
+Subscription (complete)
+
+SubscriptionLifecycleEvent
 
 ### APIs
 
-CRUD Subscription
-
-Renew
-
-Cancel
+Lifecycle endpoints under `/api/v1/subscriptions`
 
 ### Learning
 
 - Transactions
 - Date Calculations
+- State machines
 - Business Logic
+
+Status: Implemented
 
 ---
 
 # Sprint 6
 
-## Payments
+## Payments & Invoicing
 
 ### Features
 
-- Record Payment
-- Payment Status
-- Refund
-- History
+- Record payment (PENDING / PAID / FAILED)
+- Automatic invoice generation on PAID
+- Refund (compensating payments)
+- Void pending payments
+- Financial event audit trail
+- Subscription activation / renewal via payment
 
 ### Database
 
 Payment
 
+Invoice
+
+InvoiceSequence
+
+FinancialEvent
+
 ### APIs
 
-Payments
-
-Refund
-
-History
+`/api/v1/payments` workflows + `/api/v1/invoices` read
 
 ### Learning
 
 - Financial Data
 - Transactions
-- Auditing
+- Immutable audit trails
+
+Status: Implemented
 
 ---
 
 # Sprint 7
 
-## Invoices
+## Attendance & Check-ins
 
 ### Features
 
-- Invoice Generation
-- Download Invoice
-- Invoice History
+- Member check-in / check-out
+- Access validation against active subscription
+- Plan visit limits (`maxVisitsPerDay`) and in-gym capacity (`maxActiveMembers`)
+- Denied-entry audit trail + attendance events
 
 ### Database
 
-Invoice
+Attendance
+
+AttendanceEvent
 
 ### APIs
 
-Invoice CRUD
-
-PDF Download
+`/api/v1/attendance` workflows + `/api/v1/customers/:id/attendance`
 
 ### Learning
 
-- File Generation
-- Reporting
+- Real-time constraints
+- Plan limit enforcement
+- Access control state machines
+
+Status: Implemented
 
 ---
 
 # Sprint 8
 
-## Dashboard & Analytics
+## Reporting & Dashboard
 
 ### Features
 
-- Revenue
-- Active Members
-- Expiring Memberships
-- Monthly Growth
+- KPIs (active members, revenue, expiring subscriptions)
+- Operational dashboards
+- Revenue / member / attendance / subscription analytics endpoints
+- Timezone-aware ranges (`today`, rolling windows, month/year, custom)
+- STAFF: overview + members + attendance; OWNER/ADMIN: full including revenue & subscriptions
 
 ### Learning
 
-- Aggregation Queries
-- Charts
-- Dashboard Design
+- Aggregations
+- Read models
+
+### Status
+
+Implemented (`GET /api/v1/dashboard/*`). Redis caching deferred to Sprint 10.
 
 ---
 
@@ -339,6 +363,20 @@ PDF Download
 - Membership Expiry
 - Payment Confirmation
 - Welcome Email
+
+### Status
+
+**Extracted as `apps/notification-service`:** RabbitMQ consumer for payment/invoice/subscription events; delivery log DB `flowcommerce_notifications`; SMTP provider still stubbed (marks SENT).
+
+**Also extracted:** `apps/dashboard-service` (analytics projections + `/api/v1/dashboard/*`, DB `flowcommerce_dashboard`). See `docs/microservices/migrations/dashboard-service.md`.
+
+**Also extracted:** `apps/attendance-service` (check-in/out + access audit, DB `flowcommerce_attendance`). See `docs/microservices/migrations/attendance-service.md`.
+
+**Also extracted:** `apps/payment-service` (payments + invoices, DB `flowcommerce_payments`). See `docs/microservices/migrations/payment-service.md`.
+
+**Also extracted:** `apps/subscription-service` (plans + subscriptions + payment activation, DB `flowcommerce_subscriptions`). See `docs/microservices/migrations/subscription-service.md`.
+
+**Also extracted:** `apps/customer-service` (CRM customers, DB `flowcommerce_customers`). See `docs/microservices/migrations/customer-service.md`.
 
 ### Learning
 
@@ -357,6 +395,10 @@ PDF Download
 - Dashboard Cache
 - Tenant Settings Cache
 - Frequently Used Data
+
+### Status
+
+**Phase 4 (Ops Track):** `RedisModule` + `RedisService` (`ioredis`). Dashboard overview + tenant timezone cached (30s / 300s). Compose ships Redis; `/ready` reports redis status when `REDIS_URL` is set.
 
 ### Learning
 
@@ -387,6 +429,10 @@ PaymentCompleted
 
 InvoiceGenerated
 
+### Status
+
+**Phase 5 (Ops Track):** In-monolith domain event bus (`EventEmitter2`) + RabbitMQ topic exchange `flowcommerce.events`. **Payment no longer activates subscriptions in the same DB transaction** — publishes `PaymentSucceeded`; `PaymentSucceededListener` activates/renews. Also publishes `InvoiceGenerated`, `PaymentRefunded`, `SubscriptionActivated`.
+
 ### Learning
 
 - Event Driven Architecture
@@ -413,6 +459,10 @@ Create
 
 docker-compose.yml
 
+### Status
+
+**Phase 1 (Ops Track) started:** multi-stage Dockerfiles, `infrastructure/docker/docker-compose.yml`, `/health` + `/ready`, `.env.example` templates. Redis/RabbitMQ containers are up in compose; application wiring is Phases 4–5.
+
 ### Learning
 
 - Containers
@@ -436,6 +486,10 @@ Tests
 Docker Build
 
 Deployment Pipeline
+
+### Status
+
+**Phase 2 (Ops Track):** `.github/workflows/ci.yml` — lint, unit+coverage, e2e, Prisma migrate + drift check, OpenAPI generation, Nest/Next build, Docker image builds.
 
 ### Learning
 

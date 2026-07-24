@@ -1,0 +1,167 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+  REFUNDED
+  VOIDED
+}
+
+enum PaymentMethod {
+  CASH
+  CARD
+  UPI
+  BANK_TRANSFER
+  OTHER
+}
+
+enum PaymentPurpose {
+  PURCHASE
+  RENEWAL
+  MANUAL
+  REFUND
+}
+
+enum InvoiceStatus {
+  DRAFT
+  PAID
+  CANCELLED
+  REFUNDED
+}
+
+enum FinancialEventType {
+  PAYMENT_CREATED
+  PAYMENT_SUCCEEDED
+  PAYMENT_FAILED
+  PAYMENT_REFUNDED
+  PAYMENT_VOIDED
+  INVOICE_GENERATED
+}
+
+/// Payment write model — no FKs to monolith domain tables (UUID references only).
+model Payment {
+  id             String @id @default(uuid()) @db.Uuid
+  tenantId       String @db.Uuid
+  subscriptionId String @db.Uuid
+  customerId     String @db.Uuid
+
+  parentPaymentId String? @db.Uuid
+
+  customerFirstName String?
+  customerLastName  String?
+  customerEmail     String?
+
+  amount      Decimal @db.Decimal(12, 2)
+  taxAmount   Decimal @db.Decimal(12, 2)
+  totalAmount Decimal @db.Decimal(12, 2)
+  currency    String  @default("INR")
+
+  paymentMethod        PaymentMethod
+  purpose              PaymentPurpose @default(PURCHASE)
+  transactionReference String?
+  paymentGateway       String?
+  gatewayReference     String?
+  status               PaymentStatus  @default(PENDING)
+
+  discountAmount Decimal @default(0) @db.Decimal(12, 2)
+  discountReason String?
+
+  paidAt DateTime?
+  notes  String?
+
+  createdBy String? @db.Uuid
+  updatedBy String? @db.Uuid
+
+  invoice         Invoice?
+  parentPayment   Payment?         @relation("PaymentRefunds", fields: [parentPaymentId], references: [id], onDelete: Restrict)
+  refunds         Payment[]        @relation("PaymentRefunds")
+  financialEvents FinancialEvent[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([tenantId, transactionReference])
+  @@index([tenantId])
+  @@index([customerId])
+  @@index([subscriptionId])
+  @@index([status])
+  @@index([paidAt])
+  @@index([paymentMethod])
+  @@index([tenantId, status])
+  @@index([tenantId, customerId])
+  @@index([tenantId, paidAt])
+  @@index([tenantId, status, paidAt])
+  @@index([parentPaymentId])
+}
+
+model Invoice {
+  id             String @id @default(uuid()) @db.Uuid
+  tenantId       String @db.Uuid
+  subscriptionId String @db.Uuid
+  customerId     String @db.Uuid
+  paymentId      String @unique @db.Uuid
+
+  invoiceNumber String
+  issueDate     DateTime @db.Date
+  dueDate       DateTime @db.Date
+
+  subtotal    Decimal       @db.Decimal(12, 2)
+  taxAmount   Decimal       @db.Decimal(12, 2)
+  totalAmount Decimal       @db.Decimal(12, 2)
+  currency    String        @default("INR")
+  status      InvoiceStatus @default(PAID)
+
+  createdBy String? @db.Uuid
+  updatedBy String? @db.Uuid
+
+  payment         Payment          @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  financialEvents FinancialEvent[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([tenantId, invoiceNumber])
+  @@index([tenantId])
+  @@index([customerId])
+  @@index([subscriptionId])
+  @@index([status])
+  @@index([issueDate])
+  @@index([tenantId, status])
+  @@index([tenantId, issueDate])
+}
+
+/// Per-tenant sequential counter for invoice numbers.
+model InvoiceSequence {
+  tenantId  String @id @db.Uuid
+  lastValue Int    @default(0)
+}
+
+/// Append-only financial audit trail.
+model FinancialEvent {
+  id        String             @id @default(uuid()) @db.Uuid
+  tenantId  String             @db.Uuid
+  paymentId String?            @db.Uuid
+  invoiceId String?            @db.Uuid
+  eventType FinancialEventType
+  metadata  Json?
+  createdBy String?            @db.Uuid
+  createdAt DateTime           @default(now())
+
+  payment Payment? @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+  invoice Invoice? @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId])
+  @@index([paymentId])
+  @@index([invoiceId])
+  @@index([eventType])
+  @@index([createdAt])
+  @@index([tenantId, paymentId])
+}

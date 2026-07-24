@@ -1,5 +1,7 @@
-# Docker
+This directory is superseded by `infrastructure/docker/`.
 
-Docker configuration for FlowCommerce.
+Use:
 
-This directory will contain Dockerfiles and compose files for local development and deployment.
+```bash
+docker compose up --build
+```

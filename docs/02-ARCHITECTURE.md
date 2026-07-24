@@ -229,6 +229,62 @@ CustomerRepository
 
 ---
 
+# Architecture Quality Conventions
+
+These conventions apply to every domain module (customers, membership-plans, subscriptions, and future payments).
+
+## Module layout (domain-oriented)
+
+```text
+module/
+  controllers/
+  dto/
+  mappers/
+  policies/
+  services/
+  constants/
+  types/
+  *.module.ts
+```
+
+Keep the facade service thin. Put workflows, validation, search, and pricing in focused collaborators.
+
+## Shared utilities (`src/common/`)
+
+| Utility | Purpose |
+|---------|---------|
+| `role-access.util` | `assertStaffOrAbove` / `assertOwnerOrAdmin` |
+| `prisma-query.util` | `notDeleted`, `tenantNotDeletedWhere`, `buildOrderBy`, `buildSearchFilter` |
+| `tenant-write.util` | Tenant-scoped `updateMany` + refetch |
+| `prisma-errors.util` | Map Prisma `P2002` → ConflictException |
+| `soft-delete.util` | Rename unique fields on soft delete |
+| `decimal.util` / `money.util` | Response decimals + payable amount |
+| `live-subscription.constants` | PENDING/ACTIVE/FROZEN status set |
+
+## Mappers
+
+- Use `Omit<Entity, 'createdBy' \| 'updatedBy' \| 'deletedAt'>` (or stricter `Pick`) for safe response shapes.
+- Money fields always serialize via `decimalToString`.
+
+## Prisma writes
+
+- Reads: always `tenantId` + `notDeleted()`.
+- Updates/soft-deletes: use `updateTenantScoped` (or equivalent `updateMany` with `id + tenantId + deletedAt: null`).
+- Soft-delete unique fields with `uniqueSafeDeletedValue` so values can be reused.
+- Catch `P2002` with `throwIfUniqueConstraint`.
+
+## Transactions
+
+- Multi-step writes (entity + lifecycle event) must use `$transaction`.
+- Eligibility / capacity checks that gate creates must run **inside** the same transaction.
+
+## Tests
+
+- Unit specs colocated under `services/*.spec.ts`.
+- E2E suites under `test/` bootstrap via `test/helpers/create-e2e-app.ts` and `seedOwnerStaffAndPeerTenant`.
+
+---
+
 # Request Lifecycle
 
 ```text

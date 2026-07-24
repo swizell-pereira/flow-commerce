@@ -670,7 +670,9 @@ Authorization determines **what** a user is allowed to do.
 Current Roles:
 
 - SUPER_ADMIN
+- OWNER
 - ADMIN
+- STAFF
 - CUSTOMER
 
 Authorization is implemented using Role-Based Access Control (RBAC).
@@ -683,6 +685,12 @@ SUPER_ADMIN
 - View platform analytics
 - Suspend tenants
 
+OWNER
+
+- Full tenant administration
+- Manage users and roles
+- Update organization profile
+
 ADMIN
 
 - Manage users
@@ -690,6 +698,11 @@ ADMIN
 - Manage subscriptions
 - Manage payments
 - View reports
+
+STAFF
+
+- Day-to-day operations within assigned permissions
+- View own profile
 
 CUSTOMER
 

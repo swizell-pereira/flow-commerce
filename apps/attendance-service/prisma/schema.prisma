@@ -1,0 +1,93 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum AccessStatus {
+  ALLOWED
+  DENIED
+}
+
+enum AccessDenialReason {
+  NO_ACTIVE_SUBSCRIPTION
+  SUBSCRIPTION_EXPIRED
+  SUBSCRIPTION_FROZEN
+  SUBSCRIPTION_CANCELLED
+  CUSTOMER_INACTIVE
+  PLAN_INACTIVE
+  ALREADY_CHECKED_IN
+  VISIT_LIMIT_REACHED
+  PLAN_CAPACITY_REACHED
+  NOT_CHECKED_IN
+  ALREADY_CHECKED_OUT
+}
+
+enum AttendanceEventType {
+  CUSTOMER_CHECKED_IN
+  CUSTOMER_CHECKED_OUT
+  ACCESS_DENIED
+}
+
+/// Attendance write model — no FKs to domain DBs (UUID references only).
+model Attendance {
+  id               String              @id @default(uuid()) @db.Uuid
+  tenantId         String              @db.Uuid
+  customerId       String              @db.Uuid
+  subscriptionId   String?             @db.Uuid
+  membershipPlanId String?             @db.Uuid
+  customerFirstName String?
+  customerLastName  String?
+  customerEmail     String?
+
+  checkInTime  DateTime
+  checkOutTime DateTime?
+
+  accessStatus AccessStatus
+  denialReason AccessDenialReason?
+
+  attendedBy String? @db.Uuid
+  notes      String?
+
+  createdBy String? @db.Uuid
+  updatedBy String? @db.Uuid
+
+  events AttendanceEvent[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([tenantId])
+  @@index([customerId])
+  @@index([subscriptionId])
+  @@index([membershipPlanId])
+  @@index([accessStatus])
+  @@index([checkInTime])
+  @@index([tenantId, customerId])
+  @@index([tenantId, checkInTime])
+  @@index([tenantId, accessStatus])
+  @@index([tenantId, accessStatus, checkInTime])
+  @@index([tenantId, customerId, checkOutTime])
+  @@index([tenantId, membershipPlanId, checkOutTime])
+}
+
+model AttendanceEvent {
+  id           String              @id @default(uuid()) @db.Uuid
+  tenantId     String              @db.Uuid
+  attendanceId String              @db.Uuid
+  eventType    AttendanceEventType
+  metadata     Json?
+  createdBy    String?             @db.Uuid
+  createdAt    DateTime            @default(now())
+
+  attendance Attendance @relation(fields: [attendanceId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([attendanceId])
+  @@index([eventType])
+  @@index([createdAt])
+  @@index([tenantId, attendanceId])
+}

@@ -4,6 +4,7 @@ import {
   Injectable,
   NestInterceptor,
 } from '@nestjs/common';
+import { Request } from 'express';
 import { Observable, map } from 'rxjs';
 import {
   ApiSuccessResponse,
@@ -12,12 +13,19 @@ import {
 
 @Injectable()
 export class ResponseInterceptor<T>
-  implements NestInterceptor<T, ApiSuccessResponse<T>>
+  implements NestInterceptor<T, ApiSuccessResponse<T> | T>
 {
   intercept(
-    _context: ExecutionContext,
+    context: ExecutionContext,
     next: CallHandler<T>,
-  ): Observable<ApiSuccessResponse<T>> {
+  ): Observable<ApiSuccessResponse<T> | T> {
+    if (context.getType() === 'http') {
+      const req = context.switchToHttp().getRequest<Request>();
+      if (req.path === '/metrics' || req.originalUrl?.startsWith('/metrics')) {
+        return next.handle();
+      }
+    }
+
     return next.handle().pipe(
       map((payload) => {
         if (this.isResponsePayload(payload)) {

@@ -1,0 +1,170 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum SubscriptionStatus {
+  PENDING
+  ACTIVE
+  FROZEN
+  EXPIRED
+  CANCELLED
+}
+
+enum SubscriptionLifecycleEventType {
+  CREATED
+  UPDATED
+  ACTIVATED
+  FROZEN
+  UNFROZEN
+  CANCELLED
+  RENEWED
+  UPGRADED
+  DOWNGRADED
+  EXPIRED
+}
+
+enum DurationUnit {
+  DAY
+  WEEK
+  MONTH
+  YEAR
+}
+
+enum MembershipPlanStatus {
+  ACTIVE
+  INACTIVE
+}
+
+/// Plan write model — no FK to monolith Tenant (UUID reference only).
+model MembershipPlan {
+  id          String  @id @default(uuid()) @db.Uuid
+  tenantId    String  @db.Uuid
+  name        String
+  description String?
+
+  duration     Int
+  durationUnit DurationUnit @default(MONTH)
+
+  price      Decimal @db.Decimal(12, 2)
+  joiningFee Decimal @default(0) @db.Decimal(12, 2)
+  currency   String  @default("INR")
+
+  status MembershipPlanStatus @default(ACTIVE)
+
+  maxVisitsPerDay        Int?
+  maxActiveMembers       Int?
+  freezeAllowed          Boolean @default(false)
+  freezeDaysPerYear      Int     @default(0)
+  cancellationNoticeDays Int     @default(0)
+  taxPercentage          Decimal @default(0) @db.Decimal(5, 2)
+  displayOrder           Int     @default(0)
+
+  createdBy String?   @db.Uuid
+  updatedBy String?   @db.Uuid
+  deletedAt DateTime?
+
+  subscriptions Subscription[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([tenantId, name])
+  @@index([tenantId])
+  @@index([tenantId, status])
+  @@index([durationUnit])
+  @@index([deletedAt])
+  @@index([tenantId, deletedAt])
+  @@index([displayOrder])
+  @@index([tenantId, displayOrder])
+}
+
+/// Subscription write model — no FKs to monolith Tenant/Customer (UUID references only).
+/// Customer identity fields are denormalized at create time for local search.
+model Subscription {
+  id               String @id @default(uuid()) @db.Uuid
+  tenantId         String @db.Uuid
+  customerId       String @db.Uuid
+  membershipPlanId String @db.Uuid
+
+  customerFirstName String?
+  customerLastName  String?
+  customerEmail     String?
+
+  status SubscriptionStatus @default(ACTIVE)
+
+  startDate       DateTime  @db.Date
+  endDate         DateTime  @db.Date
+  nextBillingDate DateTime? @db.Date
+
+  /// Snapshot of plan.price at purchase / last plan change (immutable history via events).
+  planPrice     Decimal @db.Decimal(12, 2)
+  joiningFee    Decimal @default(0) @db.Decimal(12, 2)
+  taxPercentage Decimal @default(0) @db.Decimal(5, 2)
+  amountPaid    Decimal @db.Decimal(12, 2)
+  currency      String  @default("INR")
+
+  autoRenew Boolean @default(false)
+
+  freezeStartDate    DateTime? @db.Date
+  freezeEndDate      DateTime? @db.Date
+  freezeDaysUsedYear Int       @default(0)
+  freezeUsageYear    Int?
+
+  cancelledAt        DateTime?
+  cancellationReason String?
+
+  createdBy String?   @db.Uuid
+  updatedBy String?   @db.Uuid
+  deletedAt DateTime?
+
+  membershipPlan  MembershipPlan               @relation(fields: [membershipPlanId], references: [id], onDelete: Restrict)
+  lifecycleEvents SubscriptionLifecycleEvent[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([tenantId])
+  @@index([customerId])
+  @@index([membershipPlanId])
+  @@index([status])
+  @@index([endDate])
+  @@index([deletedAt])
+  @@index([tenantId, deletedAt])
+  @@index([tenantId, status])
+  @@index([tenantId, customerId, status])
+  @@index([tenantId, membershipPlanId, status])
+  @@index([tenantId, startDate, endDate])
+  @@index([tenantId, status, endDate])
+}
+
+/// Append-only audit trail for subscription lifecycle actions (renewals, freezes, plan changes).
+model SubscriptionLifecycleEvent {
+  id             String                         @id @default(uuid()) @db.Uuid
+  tenantId       String                         @db.Uuid
+  subscriptionId String                         @db.Uuid
+  eventType      SubscriptionLifecycleEventType
+
+  fromStatus SubscriptionStatus?
+  toStatus   SubscriptionStatus?
+
+  fromPlanId String? @db.Uuid
+  toPlanId   String? @db.Uuid
+
+  metadata Json?
+
+  createdBy String?  @db.Uuid
+  createdAt DateTime @default(now())
+
+  subscription Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([subscriptionId])
+  @@index([eventType])
+  @@index([createdAt])
+  @@index([tenantId, subscriptionId])
+}

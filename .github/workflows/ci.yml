@@ -1,0 +1,708 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  api:
+    name: API (lint, test, migrate, openapi, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/api
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: flow
+          POSTGRES_PASSWORD: flow
+          POSTGRES_DB: flowcommerce
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U flow -d flowcommerce"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      NODE_ENV: test
+      PORT: 3000
+      DATABASE_URL: postgresql://flow:flow@localhost:5432/flowcommerce?schema=public
+      JWT_SECRET: ci-test-secret-not-for-production-use-32
+      JWT_EXPIRES_IN: 30m
+      CORS_ORIGIN: http://localhost:3001
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/api/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      - name: Apply migrations
+        run: npx prisma migrate deploy
+
+      - name: Prisma schema drift check
+        run: |
+          npx prisma migrate diff \
+            --from-url "$DATABASE_URL" \
+            --to-schema-datamodel prisma/schema.prisma \
+            --exit-code
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests with coverage
+        run: npm run test:cov -- --ci --coverageReporters=text --coverageReporters=lcov
+
+      - name: Upload coverage artifact
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: api-coverage
+          path: apps/api/coverage/lcov.info
+          if-no-files-found: warn
+
+      - name: E2E tests
+        run: npm run test:e2e -- --ci --runInBand
+
+      - name: Generate OpenAPI
+        run: npm run openapi:generate
+
+      - name: Upload OpenAPI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: openapi-json
+          path: apps/api/openapi/openapi.json
+
+      - name: Build
+        run: npm run build
+
+  web:
+    name: Web (lint, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/web
+
+    env:
+      NEXT_PUBLIC_API_URL: http://localhost:3000/api/v1
+      NEXT_TELEMETRY_DISABLED: "1"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Build
+        run: npm run build
+
+  notification-service:
+    name: Notification service (lint, test, migrate, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/notification-service
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: flow
+          POSTGRES_PASSWORD: flow
+          POSTGRES_DB: flowcommerce_notifications
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U flow -d flowcommerce_notifications"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      rabbitmq:
+        image: rabbitmq:3.13-alpine
+        ports:
+          - 5672:5672
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      NODE_ENV: test
+      PORT: 3002
+      DATABASE_URL: postgresql://flow:flow@localhost:5432/flowcommerce_notifications?schema=public
+      RABBITMQ_URL: amqp://guest:guest@localhost:5672
+      INTERNAL_API_KEY: ci-notification-key
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/notification-service/package-lock.json
+
+      - name: Build shared packages
+        working-directory: .
+        run: npm run install:packages && npm run build:packages
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      - name: Apply migrations
+        run: npx prisma migrate deploy
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm test -- --ci
+
+      - name: Build
+        run: npm run build
+
+  dashboard-service:
+    name: Dashboard service (lint, test, migrate, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/dashboard-service
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: flow
+          POSTGRES_PASSWORD: flow
+          POSTGRES_DB: flowcommerce_dashboard
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U flow -d flowcommerce_dashboard"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      rabbitmq:
+        image: rabbitmq:3.13-alpine
+        ports:
+          - 5672:5672
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      NODE_ENV: test
+      PORT: 3003
+      DATABASE_URL: postgresql://flow:flow@localhost:5432/flowcommerce_dashboard?schema=public
+      JWT_SECRET: ci-dashboard-jwt-secret-min-32-chars-long
+      RABBITMQ_URL: amqp://guest:guest@localhost:5672
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/dashboard-service/package-lock.json
+
+      - name: Build shared packages
+        working-directory: .
+        run: npm run install:packages && npm run build:packages
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      - name: Apply migrations
+        run: npx prisma migrate deploy
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm test -- --ci
+
+      - name: Build
+        run: npm run build
+
+  attendance-service:
+    name: Attendance service (lint, test, migrate, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/attendance-service
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: flow
+          POSTGRES_PASSWORD: flow
+          POSTGRES_DB: flowcommerce_attendance
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U flow -d flowcommerce_attendance"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      NODE_ENV: test
+      PORT: 3004
+      DATABASE_URL: postgresql://flow:flow@localhost:5432/flowcommerce_attendance?schema=public
+      JWT_SECRET: ci-attendance-jwt-secret-min-32-chars-long
+      MONOLITH_API_URL: http://localhost:3000
+      INTERNAL_API_KEY: ci-internal-key
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/attendance-service/package-lock.json
+
+      - name: Build shared packages
+        working-directory: .
+        run: npm run install:packages && npm run build:packages
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      - name: Apply migrations
+        run: npx prisma migrate deploy
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm test -- --ci
+
+      - name: Build
+        run: npm run build
+
+  payment-service:
+    name: Payment service (lint, test, migrate, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/payment-service
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: flow
+          POSTGRES_PASSWORD: flow
+          POSTGRES_DB: flowcommerce_payments
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U flow -d flowcommerce_payments"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      NODE_ENV: test
+      PORT: 3005
+      DATABASE_URL: postgresql://flow:flow@localhost:5432/flowcommerce_payments?schema=public
+      JWT_SECRET: ci-payment-jwt-secret-min-32-chars-long
+      MONOLITH_API_URL: http://localhost:3000
+      INTERNAL_API_KEY: ci-internal-key
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/payment-service/package-lock.json
+
+      - name: Build shared packages
+        working-directory: .
+        run: npm run install:packages && npm run build:packages
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      - name: Apply migrations
+        run: npx prisma migrate deploy
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm test -- --ci
+
+      - name: Build
+        run: npm run build
+
+  subscription-service:
+    name: Subscription service (lint, test, migrate, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/subscription-service
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: flow
+          POSTGRES_PASSWORD: flow
+          POSTGRES_DB: flowcommerce_subscriptions
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U flow -d flowcommerce_subscriptions"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      NODE_ENV: test
+      PORT: 3006
+      DATABASE_URL: postgresql://flow:flow@localhost:5432/flowcommerce_subscriptions?schema=public
+      JWT_SECRET: ci-subscription-jwt-secret-min-32-chars
+      MONOLITH_API_URL: http://localhost:3000
+      INTERNAL_API_KEY: ci-internal-key
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/subscription-service/package-lock.json
+
+      - name: Build shared packages
+        working-directory: .
+        run: npm run install:packages && npm run build:packages
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      - name: Apply migrations
+        run: npx prisma migrate deploy
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm test -- --ci
+
+      - name: Build
+        run: npm run build
+
+  customer-service:
+    name: Customer service (lint, test, migrate, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/customer-service
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: flow
+          POSTGRES_PASSWORD: flow
+          POSTGRES_DB: flowcommerce_customers
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U flow -d flowcommerce_customers"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      NODE_ENV: test
+      PORT: 3007
+      DATABASE_URL: postgresql://flow:flow@localhost:5432/flowcommerce_customers?schema=public
+      JWT_SECRET: ci-customer-jwt-secret-min-32-chars-long
+      SUBSCRIPTION_SERVICE_URL: http://localhost:3006
+      MONOLITH_API_URL: http://localhost:3000
+      INTERNAL_API_KEY: ci-internal-key
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/customer-service/package-lock.json
+
+      - name: Build shared packages
+        working-directory: .
+        run: npm run install:packages && npm run build:packages
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      - name: Apply migrations
+        run: npx prisma migrate deploy
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm test -- --ci
+
+      - name: Build
+        run: npm run build
+
+  api-gateway:
+    name: API Gateway (lint, test, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/api-gateway
+    env:
+      NODE_ENV: test
+      PORT: 3080
+      JWT_SECRET: ci-test-secret-not-for-production-use-32
+      JWT_EXPIRES_IN: 30m
+      MONOLITH_API_URL: http://localhost:3000
+      CORS_ORIGIN: http://localhost:3001
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/api-gateway/package-lock.json
+
+      - name: Build shared packages
+        working-directory: .
+        run: npm run install:packages && npm run build:packages
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm test -- --ci
+
+      - name: Build
+        run: npm run build
+
+  auth-service:
+    name: Auth service (lint, test, migrate, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/auth-service
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: flow
+          POSTGRES_PASSWORD: flow
+          POSTGRES_DB: flowcommerce_auth
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U flow -d flowcommerce_auth"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      NODE_ENV: test
+      PORT: 3008
+      DATABASE_URL: postgresql://flow:flow@localhost:5432/flowcommerce_auth?schema=public
+      JWT_SECRET: ci-test-secret-not-for-production-use-32
+      JWT_EXPIRES_IN: 30m
+      INTERNAL_API_KEY: ci-internal-key
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/auth-service/package-lock.json
+      - name: Build shared packages
+        working-directory: .
+        run: npm run install:packages && npm run build:packages
+      - name: Install dependencies
+        run: npm ci
+      - name: Generate Prisma client
+        run: npx prisma generate
+      - name: Apply migrations
+        run: npx prisma migrate deploy
+      - name: Lint
+        run: npm run lint
+      - name: Unit tests
+        run: npm test -- --ci
+      - name: Build
+        run: npm run build
+
+  docker:
+    name: Docker build (api + web + services + gateway)
+    runs-on: ubuntu-latest
+    needs: [api, web, notification-service, dashboard-service, attendance-service, payment-service, subscription-service, customer-service, api-gateway, auth-service]
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build API image
+        uses: docker/build-push-action@v6
+        with:
+          context: apps/api
+          file: apps/api/Dockerfile
+          push: false
+          tags: flowcommerce-api:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build Web image
+        uses: docker/build-push-action@v6
+        with:
+          context: apps/web
+          file: apps/web/Dockerfile
+          push: false
+          tags: flowcommerce-web:ci
+          build-args: |
+            NEXT_PUBLIC_API_URL=http://localhost:3000/api/v1
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build Notification image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/notification-service/Dockerfile
+          push: false
+          tags: flowcommerce-notification:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build Dashboard image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/dashboard-service/Dockerfile
+          push: false
+          tags: flowcommerce-dashboard:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build Attendance image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/attendance-service/Dockerfile
+          push: false
+          tags: flowcommerce-attendance:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build Payment image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/payment-service/Dockerfile
+          push: false
+          tags: flowcommerce-payment:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build Subscription image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/subscription-service/Dockerfile
+          push: false
+          tags: flowcommerce-subscription:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build Customer image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/customer-service/Dockerfile
+          push: false
+          tags: flowcommerce-customer:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build API Gateway image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/api-gateway/Dockerfile
+          push: false
+          tags: flowcommerce-api-gateway:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build Auth image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/auth-service/Dockerfile
+          push: false
+          tags: flowcommerce-auth:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

@@ -196,9 +196,17 @@ SUPER_ADMIN
 
 Platform administration.
 
+OWNER
+
+Tenant owner with full organization control.
+
 ADMIN
 
 Business management.
+
+STAFF
+
+Operational staff with limited permissions.
 
 CUSTOMER
 
@@ -460,10 +468,14 @@ Record
 - User Creation
 - Payment
 - Refund
+- Void payment
+- Invoice generation (FinancialEvent)
 - Role Change
 - Tenant Creation
 
 Audit logs should be immutable.
+
+Financial records (Payment, Invoice, FinancialEvent) are append-only / workflow-status updates only — never rewrite historical amounts.
 
 ---
 

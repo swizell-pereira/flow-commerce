@@ -1,0 +1,61 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum NotificationChannel {
+  EMAIL
+  SMS
+  PUSH
+  IN_APP
+}
+
+enum NotificationStatus {
+  PENDING
+  SENT
+  FAILED
+  SKIPPED
+}
+
+/// Delivery / intent log — source of truth for this service only.
+model Notification {
+  id             String              @id @default(uuid()) @db.Uuid
+  tenantId       String              @db.Uuid
+  channel        NotificationChannel @default(EMAIL)
+  status         NotificationStatus  @default(PENDING)
+  templateKey    String
+  recipientHint  String?
+  subject        String?
+  bodyPreview    String?
+  sourceEventId  String?
+  sourceEventType String?
+  payload        Json?
+  errorMessage   String?
+  sentAt         DateTime?
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+
+  @@index([tenantId])
+  @@index([tenantId, createdAt])
+  @@index([sourceEventId])
+  @@index([status])
+  @@unique([tenantId, sourceEventId, templateKey])
+}
+
+model NotificationPreference {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @db.Uuid
+  /// Optional user/customer subject within the tenant
+  subjectId String?  @db.Uuid
+  emailEnabled Boolean @default(true)
+  smsEnabled   Boolean @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([tenantId, subjectId])
+  @@index([tenantId])
+}

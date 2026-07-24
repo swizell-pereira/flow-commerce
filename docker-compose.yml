@@ -1,0 +1,3 @@
+# Convenience entrypoint — canonical file lives under infrastructure/docker/
+include:
+  - path: infrastructure/docker/docker-compose.yml
